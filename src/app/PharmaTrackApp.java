@@ -20,7 +20,11 @@ public class PharmaTrackApp extends JFrame {
     // Core application components
     private final AppModel model = new AppModel();
     private final ThemedComponentFactory themeFactory = new ThemedComponentFactory();
-    private AppShellPanel appShellPanel; // Needed to apply theme updates to sub-components
+
+    // --- NEW/MODIFIED FIELDS FOR INSTANCE MANAGEMENT ---
+    private AppShellPanel appShellPanel;
+    private MedicineSearchPanel medicineSearchPanel;
+    private ManagerSetupPanel managerSetupPanel;
 
     public PharmaTrackApp() {
         setTitle("PharmaTrack — Manager/User Demo");
@@ -29,23 +33,22 @@ public class PharmaTrackApp extends JFrame {
         setMinimumSize(new Dimension(900, 600));
         setLocationRelativeTo(null);
 
-        // 1. Build Views
+
+        medicineSearchPanel = new MedicineSearchPanel(this, themeFactory);
+        managerSetupPanel = new ManagerSetupPanel(this, model, themeFactory, medicineSearchPanel);
+        appShellPanel = new AppShellPanel(this, model, themeFactory);
+
         rootPanel.add(new LoginPanel(this, model, themeFactory), CARD_LOGIN);
         rootPanel.add(new PharmacyRegistrationPanel(this, model, themeFactory), CARD_PHARMACY_REGISTRATION);
-        rootPanel.add(new ManagerSetupPanel(this, model, themeFactory), CARD_MANAGER_SETUP);
 
-        // App Shell contains all user-side tabs
-        appShellPanel = new AppShellPanel(this, model, themeFactory);
+        rootPanel.add(managerSetupPanel, CARD_MANAGER_SETUP);
+
         rootPanel.add(appShellPanel, CARD_APP);
 
         add(rootPanel);
-
-        // 2. Initial State and Theme
         cardLayout.show(rootPanel, CARD_LOGIN);
         applyTheme();
     }
-
-    // --- Controller / Orchestration Methods ---
 
     public void applyTheme() {
         themeFactory.setDarkMode(model.isDarkMode());
@@ -59,8 +62,7 @@ public class PharmaTrackApp extends JFrame {
         if (CARD_APP.equals(cardKey)) {
             appShellPanel.updateTopLabel();
         } else if (CARD_MANAGER_SETUP.equals(cardKey)) {
-            ManagerSetupPanel managerPanel = (ManagerSetupPanel) getComponentByName(CARD_MANAGER_SETUP);
-            if (managerPanel != null) managerPanel.updateTopLabel();
+            if (managerSetupPanel != null) managerSetupPanel.updateTopLabel();
         }
         cardLayout.show(rootPanel, cardKey);
         applyTheme(); // Re-apply theme to ensure all components refresh

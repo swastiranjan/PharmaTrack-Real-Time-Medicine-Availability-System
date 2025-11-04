@@ -61,7 +61,8 @@ public class AppShellPanel extends JPanel {
         tabs = new JTabbedPane();
         tabs.setFont(new Font("Segoe UI", Font.BOLD, 14));
 
-        tabs.addTab("Medicine Search", new MedicineSearchPanel(mainApp, model, themeFactory));
+        tabs.addTab("Medicine Search", new MedicineSearchPanel(mainApp, themeFactory));
+
         tabs.addTab("My Reservations", new ReservationPanel(mainApp, model, themeFactory));
         tabs.addTab("Profile", new ProfilePanel(mainApp, model, themeFactory));
         tabs.setBorder(new EmptyBorder(0, 10, 10, 10));

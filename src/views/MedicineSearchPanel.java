@@ -1,40 +1,42 @@
 package views;
+
 import app.PharmaTrackApp;
+import app.DBUtil;
 import components.GradientButton;
 import components.ThemedComponentFactory;
-import data.AppModel;
-import data.ManagerData;
-import data.Medicine;
 import javax.swing.*;
-import javax.swing.border.*;
+import javax.swing.border.EmptyBorder;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.awt.event.*;
-import java.util.List;
-import java.util.stream.Collectors;
+import java.sql.*;
 
 public class MedicineSearchPanel extends JPanel {
     private final PharmaTrackApp mainApp;
-    private final AppModel model;
     private final ThemedComponentFactory themeFactory;
-
     private JTable searchTable;
     private JTextField searchField;
 
-    public MedicineSearchPanel(PharmaTrackApp mainApp, AppModel model, ThemedComponentFactory themeFactory) {
+    public MedicineSearchPanel(PharmaTrackApp mainApp, ThemedComponentFactory themeFactory) {
         this.mainApp = mainApp;
-        this.model = model;
         this.themeFactory = themeFactory;
-        this.setLayout(new BorderLayout(10, 10));
-        this.setBorder(new EmptyBorder(14, 14, 14, 14));
-        this.setOpaque(false);
-        buildUI();
+        setLayout(new BorderLayout(10, 10));
+        setBorder(new EmptyBorder(14, 14, 14, 14));
+        setOpaque(false);
+        initUI();
     }
 
-    private void buildUI() {
-        // Top search row
-        JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        top.setOpaque(false);
+    private void initUI() {
+        add(createSearchPanel(), BorderLayout.NORTH);
+        add(createTablePanel(), BorderLayout.CENTER);
+        add(createActionPanel(), BorderLayout.SOUTH);
+        refreshSearchTable(""); // Show all records at startup
+    }
+
+    private JPanel createSearchPanel() {
+        JPanel topPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        topPanel.setOpaque(false);
+
         searchField = themeFactory.styledTextField();
         searchField.setColumns(28);
         searchField.setPreferredSize(new Dimension(300, 36));
@@ -44,159 +46,248 @@ public class MedicineSearchPanel extends JPanel {
         searchBtn.setPreferredSize(new Dimension(80, 36));
         resetBtn.setPreferredSize(new Dimension(80, 36));
 
-        top.add(new JLabel("Search medicine:"));
-        top.add(searchField);
-        top.add(searchBtn);
-        top.add(resetBtn);
+        topPanel.add(new JLabel("Search medicine:"));
+        topPanel.add(searchField);
+        topPanel.add(searchBtn);
+        topPanel.add(resetBtn);
 
-        this.add(top, BorderLayout.NORTH);
-
-        // Table with results
-        searchTable = new JTable(model.searchTableModel);
-        searchTable.setName("searchTable");
-        themeFactory.formatTable(searchTable, 5); // Initial format call
-        JScrollPane scroll = new JScrollPane(searchTable);
-        this.add(scroll, BorderLayout.CENTER);
-
-        // Bottom: reserve button and quick filters
-        JPanel bottom = new JPanel(new BorderLayout());
-        bottom.setOpaque(false);
-
-        JPanel leftInfo = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        leftInfo.setOpaque(false);
-        JButton btnInStock = themeFactory.styledSmallPill("In Stock", e -> refreshSearchTable(
-                model.getMedicines().stream().filter(m -> m.qty > 3).collect(Collectors.toList())));
-        JButton btnLow = themeFactory.styledSmallPill("Low Stock", e -> refreshSearchTable(
-                model.getMedicines().stream().filter(m -> m.qty > 0 && m.qty <= 3).collect(Collectors.toList())));
-        leftInfo.add(new JLabel("Quick Filters:"));
-        leftInfo.add(btnInStock);
-        leftInfo.add(btnLow);
-
-        JPanel rightActions = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        rightActions.setOpaque(false);
-        JButton reserveBtn = new GradientButton("Reserve Selected", new Color(220, 70, 70), new Color(180, 50, 50));
-        reserveBtn.setPreferredSize(new Dimension(150, 36));
-        rightActions.add(reserveBtn);
-
-        bottom.add(leftInfo, BorderLayout.WEST);
-        bottom.add(rightActions, BorderLayout.EAST);
-        this.add(bottom, BorderLayout.SOUTH);
-
-        // Actions
+        // Event handlers
         searchField.addActionListener(e -> doSearch());
         searchBtn.addActionListener(e -> doSearch());
-        resetBtn.addActionListener(e -> { searchField.setText(""); refreshSearchTable(model.getMedicines()); });
+        resetBtn.addActionListener(e -> {
+            searchField.setText("");
+            refreshSearchTable("");
+        });
+
+        return topPanel;
+    }
+
+    private JScrollPane createTablePanel() {
+        DefaultTableModel model = new DefaultTableModel(new String[]{"Pharmacy", "Medicine", "Price (INR)", "Stock", "Expiry"}, 0);
+        searchTable = new JTable(model);
+        searchTable.setName("searchTable");
+        themeFactory.formatTable(searchTable, 5);
         searchTable.addMouseListener(new MouseAdapter() {
             public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() == 2) {
-                    int r = searchTable.getSelectedRow();
-                    if (r >= 0) showMedicineDetails(r);
+                    int row = searchTable.getSelectedRow();
+                    if (row >= 0) showMedicineDetails(row);
                 }
             }
         });
-        reserveBtn.addActionListener(e -> handleReservation());
+        return new JScrollPane(searchTable);
+    }
 
-        refreshSearchTable(model.getMedicines()); // Initial display of all medicines
+    private JPanel createActionPanel() {
+        JPanel bottomPanel = new JPanel(new BorderLayout());
+        bottomPanel.setOpaque(false);
+
+        JPanel actionHolder = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        actionHolder.setOpaque(false);
+
+        JButton reserveBtn = new GradientButton("Reserve Selected", new Color(220, 70, 70), new Color(180, 50, 50));
+        reserveBtn.setPreferredSize(new Dimension(150, 36));
+        actionHolder.add(reserveBtn);
+
+        // Add action listener for reservation
+        reserveBtn.addActionListener(e -> reserveSelectedMedicine());
+
+        bottomPanel.add(Box.createHorizontalStrut(10), BorderLayout.WEST);
+        bottomPanel.add(actionHolder, BorderLayout.EAST);
+
+        return bottomPanel;
     }
 
     private void doSearch() {
-        String q = searchField.getText().trim().toLowerCase();
-        List<Medicine> filtered = model.getMedicines().stream()
-                .filter(m -> m.name.toLowerCase().contains(q))
-                .collect(Collectors.toList());
-        refreshSearchTable(filtered);
+        String keyword = searchField.getText().trim();
+        refreshSearchTable(keyword);
     }
 
-    private void refreshSearchTable(List<Medicine> list) {
-        DefaultTableModel tableModel = model.searchTableModel;
-        tableModel.setRowCount(0);
-        if (list.isEmpty() && !searchField.getText().trim().isEmpty()) {
-            JOptionPane.showMessageDialog(this, "No pharmacies found stocking '" + searchField.getText().trim() + "'", "Search Results", JOptionPane.INFORMATION_MESSAGE);
-        }
+    public void refreshSearchTable(String query) {
+        DefaultTableModel model = (DefaultTableModel) searchTable.getModel();
+        model.setRowCount(0);
 
-        for (Medicine m : list) {
-            String status;
-            if (m.qty <= 0) status = "Out of Stock";
-            else if (m.qty <= 3) status = "Low Stock (" + m.qty + ")";
-            else status = "In Stock (" + m.qty + ")";
-            tableModel.addRow(new Object[]{m.pharmacy, m.name, m.price, status, m.expiry});
+        String sql = "SELECT p.name AS pharmacy, m.name AS medicine, i.price, i.quantity, i.expiry " +
+                "FROM inventory i " +
+                "JOIN pharmacy p ON i.pharmacy_id = p.pharmacy_id " +
+                "JOIN medicine m ON i.medicine_id = m.medicine_id " +
+                (query.isEmpty() ? "" : "WHERE m.name LIKE ? ") +
+                "ORDER BY m.name";
+
+        try (Connection conn = DBUtil.getConnection();
+             PreparedStatement pst = conn.prepareStatement(sql)) {
+            if (!query.isEmpty()) {
+                pst.setString(1, "%" + query + "%");
+            }
+            ResultSet rs = pst.executeQuery();
+            boolean resultFound = false;
+            while (rs.next()) {
+                resultFound = true;
+                int quantity = rs.getInt("quantity");
+                String stockLabel = quantity <= 0 ? "Out of Stock"
+                        : quantity <= 3 ? "Low Stock (" + quantity + ")"
+                        : "In Stock (" + quantity + ")";
+                model.addRow(new Object[]{
+                        rs.getString("pharmacy"),
+                        rs.getString("medicine"),
+                        rs.getDouble("price"),
+                        stockLabel,
+                        rs.getDate("expiry").toString()
+                });
+            }
+            if (!resultFound && !query.isEmpty()) {
+                JOptionPane.showMessageDialog(this, "No pharmacies found stocking '" + query + "'", "Search Results", JOptionPane.INFORMATION_MESSAGE);
+            }
+        } catch (SQLException | ClassNotFoundException ex) {
+            ex.printStackTrace();
+            JOptionPane.showMessageDialog(this, "Error searching medicines: " + ex.getMessage());
         }
     }
 
-    private void handleReservation() {
-        int r = searchTable.getSelectedRow();
-        if (r == -1) { JOptionPane.showMessageDialog(this, "Select a medicine row to reserve.", "Selection Required", JOptionPane.WARNING_MESSAGE); return; }
-
-        String pharmacy = (String) model.searchTableModel.getValueAt(r, 0);
-        String medName = (String) model.searchTableModel.getValueAt(r, 1);
-        String stock = (String) model.searchTableModel.getValueAt(r, 3);
-
-        if (stock.toLowerCase().contains("out")) {
-            JOptionPane.showMessageDialog(this, "Item out of stock at " + pharmacy, "Cannot Reserve", JOptionPane.ERROR_MESSAGE);
+    private void reserveSelectedMedicine() {
+        int selectedRow = searchTable.getSelectedRow();
+        if (selectedRow < 0) {
+            JOptionPane.showMessageDialog(this, "Please select a medicine to reserve.", "No Selection", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
-        int conf = JOptionPane.showConfirmDialog(this, "Reserve 1 unit of " + medName + " at " + pharmacy + "?", "Confirm Reservation", JOptionPane.YES_NO_OPTION);
-        if (conf == JOptionPane.YES_OPTION) {
-            // Add reservation to the model
-            model.reservationTableModel.addRow(new Object[]{pharmacy, medName, "Confirmed", "Within 2 hours"});
+        DefaultTableModel model = (DefaultTableModel) searchTable.getModel();
+        int modelRow = searchTable.convertRowIndexToModel(selectedRow);
 
-            // Optionally: reduce stock in the model and refresh search table
-            Medicine reservedMed = model.getMedicines().stream()
-                    .filter(m -> m.pharmacy.equals(pharmacy) && m.name.equals(medName) && m.qty > 0)
-                    .findFirst().orElse(null);
+        String pharmacy = (String) model.getValueAt(modelRow, 0);
+        String medicine = (String) model.getValueAt(modelRow, 1);
+        String stockLabel = (String) model.getValueAt(modelRow, 3);
 
-            if (reservedMed != null) {
-                reservedMed.qty--;
-                refreshSearchTable(model.getMedicines().stream()
-                        .filter(m -> m.name.toLowerCase().contains(searchField.getText().trim().toLowerCase()))
-                        .collect(Collectors.toList()));
+        int availableQuantity = 0;
+        try {
+            if (stockLabel.contains("(") && stockLabel.contains(")")) {
+                String qtyStr = stockLabel.substring(stockLabel.indexOf("(") + 1, stockLabel.indexOf(")"));
+                availableQuantity = Integer.parseInt(qtyStr);
+            }
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Cannot parse stock quantity", "Parse Error", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
+        if (availableQuantity <= 0) {
+            JOptionPane.showMessageDialog(this, "Selected medicine is out of stock.", "Out of Stock", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
+        try (Connection conn = DBUtil.getConnection()) {
+            conn.setAutoCommit(false); // Begin transaction
+
+            int pharmacyId = getPharmacyId(conn, pharmacy);
+            int medicineId = getMedicineId(conn, medicine);
+
+            if (pharmacyId == -1 || medicineId == -1) {
+                JOptionPane.showMessageDialog(this, "Invalid pharmacy or medicine selected.", "Data Error", JOptionPane.ERROR_MESSAGE);
+                return;
             }
 
-            JOptionPane.showMessageDialog(this, "Reserved! Check My Reservations tab.");
+            int currentQuantity = getInventoryQuantity(conn, pharmacyId, medicineId);
+            if (currentQuantity <= 0) {
+                JOptionPane.showMessageDialog(this, "Sorry, the medicine is no longer available.", "Out of Stock", JOptionPane.ERROR_MESSAGE);
+                conn.rollback();
+                return;
+            }
+
+            String insertSql = "INSERT INTO reservations (pharmacy_id, medicine_id, reserved_quantity, reserved_date) VALUES (?, ?, ?, NOW())";
+            try (PreparedStatement insertPst = conn.prepareStatement(insertSql)) {
+                insertPst.setInt(1, pharmacyId);
+                insertPst.setInt(2, medicineId);
+                insertPst.setInt(3, 1); // Reserving one unit
+                insertPst.executeUpdate();
+            }
+
+            String updateSql = "UPDATE inventory SET quantity = quantity - 1 WHERE pharmacy_id = ? AND medicine_id = ?";
+            try (PreparedStatement updatePst = conn.prepareStatement(updateSql)) {
+                updatePst.setInt(1, pharmacyId);
+                updatePst.setInt(2, medicineId);
+                updatePst.executeUpdate();
+            }
+
+            conn.commit();
+            JOptionPane.showMessageDialog(this, "Medicine reserved successfully.", "Success", JOptionPane.INFORMATION_MESSAGE);
+
+            refreshSearchTable(searchField.getText().trim());
+
+        } catch (SQLException | ClassNotFoundException ex) {
+            ex.printStackTrace();
+            JOptionPane.showMessageDialog(this, "Error reserving medicine: " + ex.getMessage(), "Database Error", JOptionPane.ERROR_MESSAGE);
         }
     }
 
+    private int getPharmacyId(Connection conn, String pharmacyName) throws SQLException {
+        String sql = "SELECT pharmacy_id FROM pharmacy WHERE name = ?";
+        try (PreparedStatement pst = conn.prepareStatement(sql)) {
+            pst.setString(1, pharmacyName);
+            try (ResultSet rs = pst.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getInt("pharmacy_id");
+                }
+            }
+        }
+        return -1;
+    }
+
+    private int getMedicineId(Connection conn, String medicineName) throws SQLException {
+        String sql = "SELECT medicine_id FROM medicine WHERE name = ?";
+        try (PreparedStatement pst = conn.prepareStatement(sql)) {
+            pst.setString(1, medicineName);
+            try (ResultSet rs = pst.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getInt("medicine_id");
+                }
+            }
+        }
+        return -1;
+    }
+
+    private int getInventoryQuantity(Connection conn, int pharmacyId, int medicineId) throws SQLException {
+        String sql = "SELECT quantity FROM inventory WHERE pharmacy_id = ? AND medicine_id = ?";
+        try (PreparedStatement pst = conn.prepareStatement(sql)) {
+            pst.setInt(1, pharmacyId);
+            pst.setInt(2, medicineId);
+            try (ResultSet rs = pst.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getInt("quantity");
+                }
+            }
+        }
+        return 0;
+    }
+
     private void showMedicineDetails(int viewRow) {
+        DefaultTableModel model = (DefaultTableModel) searchTable.getModel();
         int modelRow = searchTable.convertRowIndexToModel(viewRow);
 
-        String pharmacy = (String) model.searchTableModel.getValueAt(modelRow, 0);
-        String med = (String) model.searchTableModel.getValueAt(modelRow, 1);
-        Object price = model.searchTableModel.getValueAt(modelRow, 2);
-        String stock = (String) model.searchTableModel.getValueAt(modelRow, 3);
-        String expiry = (String) model.searchTableModel.getValueAt(modelRow, 4);
+        String pharmacy = (String) model.getValueAt(modelRow, 0);
+        String medicine = (String) model.getValueAt(modelRow, 1);
+        Object price = model.getValueAt(modelRow, 2);
+        String stock = (String) model.getValueAt(modelRow, 3);
+        String expiry = (String) model.getValueAt(modelRow, 4);
 
-        Medicine m = model.getMedicines().stream()
-                .filter(item -> item.pharmacy.equals(pharmacy) && item.name.equals(med))
-                .findFirst().orElse(null);
+        StringBuilder details = new StringBuilder();
+        details.append("Pharmacy: ").append(pharmacy).append("\n");
+        details.append("Medicine: ").append(medicine).append("\n");
+        details.append("Price: ₹").append(price).append("\n");
+        details.append("Stock: ").append(stock).append("\n");
+        details.append("Nearest expiry: ").append(expiry).append("\n");
+        details.append("Delivery Status: [DB integration needed]\n");
+        details.append("Helpline: [DB integration needed]\n\n");
+        details.append("This data is now dynamic based on database!");
 
-        // ManagerData or a default mock value
-        String helpline = (model.getManagerData() != null) ? model.getManagerData().contact : "N/A (Mocked)";
-        String delivery = (m != null) ? m.deliveryTime : "N/A";
-
-        Color textColor = themeFactory.getTextColor();
-        Color bg = themeFactory.getFieldBgColor();
-
-        StringBuilder sb = new StringBuilder();
-        sb.append("Pharmacy: ").append(pharmacy).append("\n");
-        sb.append("Medicine: ").append(med).append("\n");
-        sb.append("Price: ₹").append(price).append("\n");
-        sb.append("Stock: ").append(stock).append("\n");
-        sb.append("Nearest expiry: ").append(expiry).append("\n");
-        sb.append("Delivery Status: ").append(delivery).append("\n");
-        sb.append("Helpline: ").append(helpline).append("\n\n");
-        sb.append("This data is now dynamic based on Manager input!");
-
-        JTextArea details = new JTextArea(sb.toString());
-        details.setFont(new Font("Segoe UI", Font.PLAIN, 14));
-        details.setEditable(false);
-        details.setBackground(bg);
-        details.setForeground(textColor);
-        details.setCaretColor(textColor);
+        JTextArea textArea = new JTextArea(details.toString());
+        textArea.setFont(new Font("Segoe UI", Font.PLAIN, 14));
+        textArea.setEditable(false);
+        textArea.setBackground(themeFactory.getFieldBgColor());
+        textArea.setForeground(themeFactory.getTextColor());
+        textArea.setCaretColor(themeFactory.getTextColor());
 
         JPanel messagePanel = new JPanel(new BorderLayout());
         messagePanel.setBackground(themeFactory.getPanelColor());
-        messagePanel.add(new JScrollPane(details), BorderLayout.CENTER);
+        messagePanel.add(new JScrollPane(textArea), BorderLayout.CENTER);
 
         JOptionPane pane = new JOptionPane(messagePanel, JOptionPane.INFORMATION_MESSAGE);
         JDialog dialog = pane.createDialog(mainApp, "Medicine Details");
